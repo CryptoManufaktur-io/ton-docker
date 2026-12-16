@@ -16,6 +16,10 @@ services:
     image: ton:fixed
     pull_policy: never
     restart: unless-stopped
+    # Hard memory cap for the whole container (anonymous memory plus page cache). validator-engine can spike to
+    # several times its normal memory; without a cap that exhausts the host and the kernel OOM-kills processes
+    # on it. See TON_MEM_LIMIT in default.env.
+    mem_limit: ${TON_MEM_LIMIT:-48g}
     tty: true
     ports:
       - "0.0.0.0:${VALIDATOR_PORT}:${VALIDATOR_PORT}/udp"
@@ -65,6 +69,7 @@ services:
     image: ton-http-api:local
     pull_policy: never
     restart: unless-stopped
+    mem_limit: ${TON_API_MEM_LIMIT:-2g}
     environment:
       - TON_API_CACHE_ENABLED=${TON_API_CACHE_ENABLED:-0}
       - TON_API_LOGS_JSONIFY=${TON_API_LOGS_JSONIFY:-0}
