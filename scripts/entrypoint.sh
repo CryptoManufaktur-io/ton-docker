@@ -3,6 +3,7 @@ set -e
 
 rm -f /shared/local.config.json
 rm -f /usr/bin/ton/local.config.json
+rm -f /tmp/clcf.log
 # Export config for ton-http-api if export directory is mounted
 if [[ -d "/shared" ]]; then
   (
@@ -41,6 +42,23 @@ if [[ -d "/shared" ]]; then
       done
     fi
 
+    # "installer clcf" falls back to the init block of the global config (very old) when the node
+    # cannot answer yet, for example right after a restart or an OOM kill. ton-http-api would then
+    # have to verify the whole key block chain from that block and can stay down for a long time.
+    # Wait for a recent init block before exporting, but never block the export forever.
+    _stale_marker="Failed to get recent init block"
+    _init_wait_max=1800
+    _init_waited=0
+    while grep -q "${_stale_marker}" /tmp/clcf.log 2>/dev/null && [[ ${_init_waited} -lt ${_init_wait_max} ]]; do
+      echo "[ton] Config uses the global config init block (node not ready), regenerating in 15s (waited ${_init_waited}s of ${_init_wait_max}s)..."
+      sleep 15
+      _init_waited=$(( _init_waited + 15 ))
+      bash -c "echo 'installer clcf' | /usr/bin/mytonctrl" > /tmp/clcf.log 2>&1 || true
+    done
+    if grep -q "${_stale_marker}" /tmp/clcf.log 2>/dev/null; then
+      echo "[ton] WARNING: still no recent init block after ${_init_wait_max}s, exporting the global config init block; it is refreshed every 60s while stale"
+    fi
+
     echo "[ton] Waiting for ${SOURCE_CONFIG} to exist and be valid JSON (polling every 10s)..."
     _attempt=0
     while true; do
@@ -53,6 +71,9 @@ if [[ -d "/shared" ]]; then
 
           while true; do
             sleep 60
+            if grep -q "${_stale_marker}" /tmp/clcf.log 2>/dev/null; then
+              bash -c "echo 'installer clcf' | /usr/bin/mytonctrl" > /tmp/clcf.log 2>&1 || true
+            fi
             if [[ "${SOURCE_CONFIG}" -nt "${EXPORT_CONFIG}" ]] && jq empty "${SOURCE_CONFIG}" 2>/dev/null; then
               cp "${SOURCE_CONFIG}" "${EXPORT_CONFIG}"
               echo "[ton] Config updated"
